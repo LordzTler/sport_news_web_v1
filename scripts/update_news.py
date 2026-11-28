@@ -1,6 +1,7 @@
 import os
 import json
 import re
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from google import genai
@@ -8,11 +9,10 @@ from google import genai
 # 1. แหล่งข่าว RSS ฟุตบอลจากหลายเว็บไซต์
 RSS_FEEDS = [
     "https://feeds.bbci.co.uk/sport/football/rss.xml",
-    "https://www.espn.com/espn/rss/soccer/news",
     "https://www.skysports.com/rss/12040"
 ]
 
-def fetch_rss_items(limit_per_feed=5):
+def fetch_rss_items(limit_per_feed=6):
     collected = []
     for url in RSS_FEEDS:
         try:
@@ -33,7 +33,7 @@ def fetch_rss_items(limit_per_feed=5):
 def generate_thai_news(raw_items):
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
     prompt = f"""
-คุณเป็นบรรณาธิการข่าวฟุตบอลชาวไทยที่เก่งที่สุด จงคัดเลือกข่าวที่สำคัญที่สุด 8 ข่าวจากรายการด้านล่าง
+คุณเป็นบรรณาธิการข่าวฟุตบอลชาวไทย จงคัดเลือกข่าวที่สำคัญที่สุด 8 ข่าวจากรายการด้านล่าง
 แล้วเรียบเรียงใหม่เป็นภาษาไทยสไตล์สื่อกีฬา (ห้ามคัดลอกตรงตัว ให้สรุปและเขียนใหม่ให้อ่านสนุก น่าติดตาม)
 
 ข้อมูลข่าวดิบ:
@@ -59,18 +59,25 @@ def generate_thai_news(raw_items):
 }}
 หมายเหตุ: ให้ตั้งค่า featured เป็น true เฉพาะ 4 ข่าวแรก และ false สำหรับข่าวที่เหลือ
 """
-    response = client.models.generate_content(
-        model="gemini-3.8-flash",
-        contents=prompt,
-        config={"response_mime_type": "application/json"}
-    )
-    return json.loads(response.text)
+    # ลองส่งซ้ำสูงสุด 5 ครั้ง หากเซิร์ฟเวอร์ AI หนาแน่น (503)
+    for attempt in range(1, 6):
+        try:
+            response = client.models.generate_content(
+                model="gemini-3.8-flash",
+                contents=prompt,
+                config={"response_mime_type": "application/json"}
+            )
+            return json.loads(response.text)
+        except Exception as e:
+            print(f"Attempt {attempt} failed: {e}")
+            if attempt == 5:
+                raise
+            time.sleep(20)
 
 def update_data_js(ai_data):
     with open("js/data.js", "r", encoding="utf-8") as f:
         js_code = f.read()
 
-    # แทนที่เฉพาะส่วน BREAKING_NEWS และ NEWS_ARTICLES โดยคงตารางคะแนนและผลบอลไว้
     breaking_js = "const BREAKING_NEWS = " + json.dumps(ai_data["breaking_news"], ensure_ascii=False, indent=2) + ";"
     articles_js = "const NEWS_ARTICLES = " + json.dumps(ai_data["articles"], ensure_ascii=False, indent=2) + ";"
 
