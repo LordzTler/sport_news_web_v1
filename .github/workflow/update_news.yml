@@ -1,0 +1,37 @@
+name: Auto Update Football News
+
+on:
+  schedule:
+    # รันอัตโนมัติทุกวัน เวลา 07:00 น. และ 19:00 น. ตามเวลาไทย (UTC 00:00 และ 12:00)
+    - cron: "0 0,12 * * *"
+  workflow_dispatch: # เพิ่มปุ่มให้กดสั่งรันทดสอบเองได้ในหน้า GitHub Actions
+
+permissions:
+  contents: write
+
+jobs:
+  update-news:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install google-genai
+
+      - name: Run AI News Agent
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python scripts/update_news.py
+
+      - name: Commit and Push updated news
+        run: |
+          git config user.name "AI News Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add js/data.js
+          git diff --quiet && git diff --staged --quiet || (git commit -m "chore: auto-update daily football news" && git push)
