@@ -30,6 +30,28 @@ def fetch_rss_items(limit_per_feed=6):
             print(f"Skip feed {url}: {e}")
     return collected
 
+def get_candidate_models(client):
+    # ดึงรายชื่อโมเดล Gemini ทั้งหมดที่บัญชีรองรับ generateContent มาเป็นตัวสำรองอัตโนมัติ
+    candidates = ["models/gemini-3.8-flash"]
+    try:
+        for m in client.models.list():
+            name = getattr(m, "name", "")
+            actions = getattr(m, "supported_actions", []) or []
+            if "gemini" in name.lower() and "generateContent" in actions:
+                # ข้ามโมเดลเฉพาะทางที่ไม่เหมาะกับการสร้าง JSON ข่าว
+                if any(skip in name.lower() for skip in ["embedding", "imagen", "veo", "tts", "audio", "robotics", "computer-use"]):
+                    continue
+                if name not in candidates:
+                    candidates.append(name)
+    except Exception as e:
+        print(f"Could not list extra models: {e}")
+
+    # จัดลำดับให้ลองรุ่น flash / lite ก่อน เพราะตอบสนองเร็วและโควตาเยอะ
+    primary = candidates[:1]
+    flash_others = [m for m in candidates[1:] if "flash" in m.lower() or "lite" in m.lower()]
+    remaining = [m for m in candidates[1:] if m not in flash_others]
+    return primary + flash_others + remaining
+
 def generate_thai_news(raw_items):
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
     prompt = f"""
@@ -59,20 +81,26 @@ def generate_thai_news(raw_items):
 }}
 หมายเหตุ: ให้ตั้งค่า featured เป็น true เฉพาะ 4 ข่าวแรก และ false สำหรับข่าวที่เหลือ
 """
-    # ลองส่งซ้ำสูงสุด 5 ครั้ง หากเซิร์ฟเวอร์ AI หนาแน่น (503)
-    for attempt in range(1, 6):
-        try:
-            response = client.models.generate_content(
-                model="gemini-3.8-flash",
-                contents=prompt,
-                config={"response_mime_type": "application/json"}
-            )
-            return json.loads(response.text)
-        except Exception as e:
-            print(f"Attempt {attempt} failed: {e}")
-            if attempt == 5:
-                raise
-            time.sleep(20)
+    models_to_try = get_candidate_models(client)
+    print("Available models to try:", models_to_try)
+
+    last_error = None
+    for model_name in models_to_try:
+        for attempt in range(1, 3):
+            try:
+                print(f"Trying {model_name} (attempt {attempt})...")
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config={"response_mime_type": "application/json"}
+                )
+                return json.loads(response.text)
+            except Exception as e:
+                last_error = e
+                print(f"Model {model_name} attempt {attempt} failed: {e}")
+                time.sleep(5)
+
+    raise RuntimeError(f"All models failed. Last error: {last_error}")
 
 def update_data_js(ai_data):
     with open("js/data.js", "r", encoding="utf-8") as f:
